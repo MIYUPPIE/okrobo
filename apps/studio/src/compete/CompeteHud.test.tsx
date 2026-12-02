@@ -50,6 +50,22 @@ describe("CompeteHud", () => {
     expect(screen.getByText("59.8s left")).toBeInTheDocument();
   });
 
+  it("shows a live gap-to-opponent row only for a Sumo competition", () => {
+    render(<CompeteHud competition={competition} run={initRunState(competition)} />);
+    expect(screen.queryByText("Gap to opponent")).not.toBeInTheDocument();
+    cleanup();
+
+    const sumo: CompetitionDef = {
+      ...competition,
+      arena: { ...arena, obstacles: [] },
+      opponent: { start: { x: 1, y: 0, theta: Math.PI }, behavior: "wander_toward_player" },
+      objectives: [{ type: "push_opponent_out", points: 200 }],
+    };
+    render(<CompeteHud competition={sumo} run={initRunState(sumo)} />);
+    expect(screen.getByText("Gap to opponent")).toBeInTheDocument();
+    expect(screen.getByText("0.80 m")).toBeInTheDocument(); // 1 m apart, minus two 0.1 radii
+  });
+
   it("shows plain elapsed time when the competition has no time_limit objective", () => {
     const noTimeLimit: CompetitionDef = { ...competition, objectives: [competition.objectives[0]] };
     const run = evaluateTick(noTimeLimit, initRunState(noTimeLimit), { x: 0, y: 0, theta: 0 }, 0.1);

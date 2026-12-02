@@ -41,6 +41,18 @@ export interface EngineModule {
     b: number,
   ): void;
   _world_obstacle_count(world: number): number;
+  _world_set_pose(world: number, x: number, y: number, theta: number): void;
+  _world_set_dynamic_obstacle(
+    world: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    r: number,
+    g: number,
+    b: number,
+  ): void;
+  _world_clear_dynamic_obstacle(world: number): void;
   _world_render_camera(world: number, width: number, height: number): number;
   _world_camera_buffer(): number;
   HEAPU8: Uint8Array;

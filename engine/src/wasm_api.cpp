@@ -108,6 +108,33 @@ void world_add_obstacle(okrobo::World* world, double x, double y, double width, 
 EMSCRIPTEN_KEEPALIVE
 int world_obstacle_count(const okrobo::World* world) { return world->obstacle_count(); }
 
+/// Overwrite this World's pose directly (competition-layer use only, e.g.
+/// Sumo's mutual push-out, resolved in TypeScript -- see world.hpp).
+EMSCRIPTEN_KEEPALIVE
+void world_set_pose(okrobo::World* world, double x, double y, double theta) {
+    world->set_pose(okrobo::Pose{x, y, theta});
+}
+
+/// Set/clear the one dynamic obstacle this World's own sensors should see
+/// (e.g. a Sumo opponent's live position) without it being a real static
+/// Obstacle -- see world.hpp's set_dynamic_obstacle.
+EMSCRIPTEN_KEEPALIVE
+void world_set_dynamic_obstacle(okrobo::World* world, double x, double y, double width,
+                                 double height, int r, int g, int b) {
+    okrobo::Obstacle obstacle;
+    obstacle.x = x;
+    obstacle.y = y;
+    obstacle.width = width;
+    obstacle.height = height;
+    obstacle.r = static_cast<unsigned char>(r);
+    obstacle.g = static_cast<unsigned char>(g);
+    obstacle.b = static_cast<unsigned char>(b);
+    world->set_dynamic_obstacle(obstacle);
+}
+
+EMSCRIPTEN_KEEPALIVE
+void world_clear_dynamic_obstacle(okrobo::World* world) { world->clear_dynamic_obstacle(); }
+
 /// Render a camera frame into the shared buffer; returns bytes written.
 EMSCRIPTEN_KEEPALIVE
 int world_render_camera(const okrobo::World* world, int width, int height) {

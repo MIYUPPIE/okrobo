@@ -1,0 +1,20 @@
+{
+  "id": "push-zero-points",
+  "name": "Push for zero points",
+  "robot": "car",
+  "arena": {
+    "name": "Ring",
+    "arena_width": 3,
+    "arena_height": 3,
+    "robot_radius": 0.15,
+    "wheel_base": 0.15,
+    "start": { "x": 1.0, "y": 1.5, "theta": 0 }
+  },
+  "opponent": {
+    "start": { "x": 2.0, "y": 2.0, "theta": -2.6779450446 },
+    "behavior": "wander_toward_player"
+  },
+  "objectives": [
+    { "type": "push_opponent_out", "points": 0 }
+  ]
+}

@@ -123,6 +123,56 @@ void test_obstacle_corner_approach() {
     assert(near(dx, dy, 1e-6));  // symmetric approach -> symmetric push-out
 }
 
+void test_set_pose_overwrites_immediately_without_disturbing_tick_or_collided() {
+    okrobo::World world;
+    world.drive(0.2, 0.2);
+    run(world, 1.0);
+    const auto before = world.state();
+    assert(before.tick == 100);
+    world.set_pose({1.7, 0.4, kPi / 2.0});
+    const auto after = world.state();
+    assert(near(after.pose.x, 1.7));
+    assert(near(after.pose.y, 0.4));
+    assert(near(after.pose.theta, kPi / 2.0));
+    // set_pose is a pure overwrite: it doesn't touch tick/collided at all,
+    // and a step() right after keeps advancing from the NEW pose, not the old.
+    assert(after.tick == before.tick);
+    assert(after.collided == before.collided);
+    world.step(0.01);
+    assert(world.state().tick == 101);
+}
+
+void test_dynamic_obstacle_is_seen_by_ray_and_distance_like_a_real_obstacle() {
+    okrobo::World world;  // start (1,1,0), facing +x, in a 2x2 arena
+    // With nothing in front, distance is 0.9 (wall minus radius).
+    assert(near(world.state().distance, 0.9));
+
+    // Put a "Sumo opponent" footprint directly ahead, closer than the wall.
+    world.set_dynamic_obstacle({1.5, 1.0, 0.2, 0.2, 10, 20, 30});
+    const auto s = world.state();
+    assert(near(s.distance, 0.3));  // 1.5 - 0.2/2 - 1.0 (robot edge) - 0.1 (radius)
+    const auto hit = world.ray_hit(0.0);
+    assert(hit.r == 10 && hit.g == 20 && hit.b == 30);  // sees the dynamic obstacle's own colour
+
+    // Clearing it falls back to the wall/static-obstacle distance again.
+    world.clear_dynamic_obstacle();
+    assert(near(world.state().distance, 0.9));
+}
+
+void test_dynamic_obstacle_is_not_resolved_by_steps_own_push_out() {
+    // The dynamic obstacle is sensing-only: step()'s collision loop must
+    // stay wall/static-obstacle-only, since mutual push-out between two
+    // independently-simulated dynamic bodies is resolved one layer up (the
+    // competition code owns both Worlds and calls set_pose on each).
+    okrobo::World world;
+    world.set_dynamic_obstacle({1.05, 1.0, 0.2, 0.2, 0, 0, 0});  // overlaps the robot's own circle
+    world.drive(0.0, 0.0);
+    run(world, 1.0);
+    const auto s = world.state();
+    assert(near(s.pose.x, 1.0));  // unmoved: step() never touched it for this
+    assert(!s.collided);
+}
+
 void test_arc_returns_to_start() {
     // A full circle at constant wheel speeds ends where it began.
     okrobo::World world;
@@ -147,6 +197,9 @@ int main() {
     test_obstacle_stop();
     test_obstacle_missed_when_driving_past();
     test_obstacle_corner_approach();
+    test_set_pose_overwrites_immediately_without_disturbing_tick_or_collided();
+    test_dynamic_obstacle_is_seen_by_ray_and_distance_like_a_real_obstacle();
+    test_dynamic_obstacle_is_not_resolved_by_steps_own_push_out();
     test_arc_returns_to_start();
     std::puts("engine: all tests passed");
     return 0;

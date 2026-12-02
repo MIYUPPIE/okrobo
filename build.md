@@ -2739,3 +2739,51 @@ no longer on the "remaining work" list below. Did **not** run an actual
 `tauri build` on Windows or macOS here (no such machine available) -- the
 CI matrix is what proves those two for real, the first time it runs. See
 docs/decisions/desktop-cross-platform-build.md.
+
+## Robot Battle / Sumo: Competition Arena's first multi-robot mode (2026-12-02)
+
+Started 2026-09-12 (contract v2, engine `set_pose`/dynamic obstacle,
+scoring, viewport mesh, a bundled competition), left uncommitted mid-e2e;
+finished here. New `contracts/competition/v2`: an optional `opponent`
+(a second, independently simulated car with a built-in AI) and a
+`push_opponent_out` objective. Two Worlds, glued in TypeScript: every step
+`sumo.ts`'s `stepSumo` runs the opponent's AI and World, resolves mutual
+push-out 50/50, writes both poses back via the new `World::set_pose`, and
+hands the opponent's footprint to the player's World as its new dynamic
+obstacle so `distance()`/`lidar()`/`camera()` see it with no new student
+API. A ring-out by either robot ends the match (`opponent_out` /
+`player_out`), measured against the wall-clamp boundary because each World
+re-clamps its own pose every step.
+
+**Found and fixed while finishing it:** the AI's back-off distance (0.3 m)
+equalled touching distance, so it never pushed; the match never ended on
+a push-out and couldn't be lost; Reset didn't reset the opponent;
+`onEngineStep` depending on `opponentEngine` rebuilt the whole Three.js
+scene when the opponent loaded; the opponent's orange matched no named
+`find_color` colour (and Viewport3D hardcoded a second orange); the
+contract described a win condition the code didn't implement; core
+`pack.json` had drifted (3 of 6 competitions listed, lesson 06 missing).
+
+**Balance by measurement.** A new real-WASM match harness
+(`sumoMatch.test.ts`) showed a head-on start is a knife edge (1 mm offset
+flips the blind charger's result) and that every camera-based student
+strategy stalled into an orbit: the opponent re-aims every 10 ms tick
+while blocking student calls re-aim every few hundred ms, and the camera
+under-reads bearing at contact range (true 25 deg reads 12 deg; frame
+edges clip the target). Fix: the opponent stops steering once engaged
+(robots locked in a shove can't pivot), charges at half the player's
+speed, and starts off-axis. Pinned across 8 opponent starts: idle loses,
+blind straight loses, ideal aim wins, the new lesson's camera program
+wins. The camera under-read became the lesson (`07-robot-sumo.md`: turn
+twice as far when the red fills more than half the picture), and the test
+pins the lesson's own narrative too.
+
+The e2e step written on Sep 12 assumed Run executes an empty-workspace
+cruise; it actually runs the default wall-avoider, which dodges the
+opponent too, so the scoreboard gained a live "Gap to opponent" row and
+the e2e asserts on that plus a self-ended match instead. Also fixed an
+unrelated non-hermetic gate test (`integration.test.ts` assumed
+arduino-cli is absent; its sidecar now runs with arduino-cli stripped from
+PATH).
+
+See docs/decisions/robot-battle-sumo.md.

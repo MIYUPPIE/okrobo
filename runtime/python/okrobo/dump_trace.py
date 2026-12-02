@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 
-from ._sim import ArmWorld, DroneWorld, World, WorldConfig
+from ._sim import ArmWorld, DroneWorld, Obstacle, World, WorldConfig
 
 
 def apply_car_command(world: World, command: dict) -> None:
@@ -26,6 +26,19 @@ def apply_car_command(world: World, command: dict) -> None:
         world.stop()
     elif command["type"] == "reset":
         world.reset()
+    elif command["type"] == "set_dynamic_obstacle":
+        color = command.get("color", [200, 60, 60])
+        world.set_dynamic_obstacle(
+            Obstacle(
+                x=command["x"],
+                y=command["y"],
+                width=command.get("width", 0.2),
+                height=command.get("height", 0.2),
+                color=(color[0], color[1], color[2]),
+            )
+        )
+    elif command["type"] == "clear_dynamic_obstacle":
+        world.clear_dynamic_obstacle()
     else:
         raise ValueError(f"unknown command type: {command['type']!r}")
 

@@ -14,6 +14,8 @@ function objectiveLabel(objective: Objective): string {
       return `Avoid obstacles (-${objective.penaltyPerHit}/hit)`;
     case "time_limit":
       return `Time limit (${objective.seconds}s)`;
+    case "push_opponent_out":
+      return `Push the opponent out (+${objective.points})`;
   }
 }
 
@@ -36,6 +38,12 @@ export function CompeteHud({ competition, run }: { competition: CompetitionDef; 
         <span>Time</span>
         <span>{remaining !== null ? `${remaining.toFixed(1)}s left` : `${run.elapsedSeconds.toFixed(1)}s`}</span>
       </div>
+      {run.opponentGap !== null && (
+        <div className="compete-hud-row">
+          <span>Gap to opponent</span>
+          <span className="compete-hud-gap">{run.opponentGap.toFixed(2)} m</span>
+        </div>
+      )}
       <ul className="compete-hud-objectives">
         {run.outcomes.map((outcome) => (
           <li

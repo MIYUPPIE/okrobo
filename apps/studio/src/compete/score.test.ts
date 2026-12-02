@@ -20,6 +20,27 @@ function makeDef(objectives: Objective[]): CompetitionDef {
   return { id: "test", name: "Test", robot: "car", arena, objectives };
 }
 
+const sumoArena: WorldDef = {
+  name: "Sumo Ring",
+  arena_width: 3,
+  arena_height: 3,
+  robot_radius: 0.15,
+  wheel_base: 0.15,
+  start: { x: 1, y: 1.5, theta: 0 },
+  obstacles: [],
+};
+
+function makeSumoDef(objectives: Objective[]): CompetitionDef {
+  return {
+    id: "sumo-test",
+    name: "Sumo Test",
+    robot: "car",
+    arena: sumoArena,
+    opponent: { start: { x: 2, y: 1.5, theta: Math.PI }, behavior: "wander_toward_player" },
+    objectives,
+  };
+}
+
 describe("circleIntersectsAabb", () => {
   // box spans x:[0.8,1.2], y:[0.8,1.2] (centre-based, matching
   // contracts/world/v1's own obstacle placement -- confirmed against both
@@ -227,6 +248,112 @@ describe("finishRun", () => {
     expect(timedUp.finishReason).toBe("time_up");
     const stopped = finishRun(timedUp, "stopped");
     expect(stopped.finishReason).toBe("time_up");
+  });
+});
+
+describe("push_opponent_out (Robot Battle/Sumo, v2)", () => {
+  it("is not achieved while the opponent stays well inside the ring", () => {
+    const def = makeSumoDef([{ type: "push_opponent_out", points: 200 }]);
+    const state = evaluateTick(def, initRunState(def), { x: 1, y: 1.5, theta: 0 }, 0.1, { x: 1.5, y: 1.5, theta: 0 });
+    expect(state.outcomes[0].achieved).toBe(false);
+    expect(state.totalScore).toBe(0);
+  });
+
+  it("is achieved once the opponent's own pose reaches the wall-clamp boundary", () => {
+    const def = makeSumoDef([{ type: "push_opponent_out", points: 200 }]);
+    // Right at the arena's wall-clamp boundary (robot_radius from the edge).
+    const pushedOut = { x: 2.85, y: 1.5, theta: Math.PI };
+    const state = evaluateTick(def, initRunState(def), { x: 1, y: 1.5, theta: 0 }, 0.1, pushedOut);
+    expect(state.outcomes[0].achieved).toBe(true);
+    expect(state.outcomes[0].points).toBe(200);
+    expect(state.totalScore).toBe(200);
+  });
+
+  it("is idempotent -- doesn't re-award once already achieved, even if the opponent later moves back inside", () => {
+    const def = makeSumoDef([{ type: "push_opponent_out", points: 200 }]);
+    let state = evaluateTick(def, initRunState(def), { x: 1, y: 1.5, theta: 0 }, 0.1, { x: 2.85, y: 1.5, theta: 0 });
+    expect(state.totalScore).toBe(200);
+    state = evaluateTick(def, state, { x: 1, y: 1.5, theta: 0 }, 0.1, { x: 1.5, y: 1.5, theta: 0 });
+    expect(state.totalScore).toBe(200); // still 200, not re-scored or reset
+  });
+
+  it("is never achieved without an opponentPose argument, even on a competition that has one defined", () => {
+    const def = makeSumoDef([{ type: "push_opponent_out", points: 200 }]);
+    const state = evaluateTick(def, initRunState(def), { x: 1, y: 1.5, theta: 0 }, 0.1);
+    expect(state.outcomes[0].achieved).toBe(false);
+  });
+
+  it("ends the match on the spot as a win once the opponent is out", () => {
+    const def = makeSumoDef([
+      { type: "push_opponent_out", points: 200 },
+      { type: "time_limit", seconds: 60 },
+    ]);
+    const state = evaluateTick(def, initRunState(def), { x: 2.5, y: 1.5, theta: 0 }, 0.1, { x: 2.85, y: 1.5, theta: 0 });
+    expect(state.finished).toBe(true);
+    expect(state.finishReason).toBe("opponent_out");
+    expect(state.timeUp).toBe(false);
+  });
+
+  it("ends the match as a loss (no points) once the player itself is pushed out", () => {
+    const def = makeSumoDef([{ type: "push_opponent_out", points: 200 }]);
+    const state = evaluateTick(def, initRunState(def), { x: 0.15, y: 1.5, theta: 0 }, 0.1, { x: 0.45, y: 1.5, theta: Math.PI });
+    expect(state.finished).toBe(true);
+    expect(state.finishReason).toBe("player_out");
+    expect(state.totalScore).toBe(0);
+    expect(state.outcomes[0].achieved).toBe(false);
+  });
+
+  it("awards a same-tick double ring-out to the player", () => {
+    const def = makeSumoDef([{ type: "push_opponent_out", points: 200 }]);
+    const state = evaluateTick(def, initRunState(def), { x: 0.15, y: 1.5, theta: 0 }, 0.1, { x: 2.85, y: 1.5, theta: 0 });
+    expect(state.finishReason).toBe("opponent_out");
+    expect(state.totalScore).toBe(200);
+  });
+
+  it("prefers the ring-out over time_up when both land on the same tick", () => {
+    const def = makeSumoDef([
+      { type: "push_opponent_out", points: 200 },
+      { type: "time_limit", seconds: 0.1 },
+    ]);
+    const state = evaluateTick(def, initRunState(def), { x: 1, y: 1.5, theta: 0 }, 0.1, { x: 2.85, y: 1.5, theta: 0 });
+    expect(state.timeUp).toBe(true);
+    expect(state.finishReason).toBe("opponent_out");
+  });
+
+  it("still ends on a ring-out when the competition has an opponent but no push objective", () => {
+    const def = makeSumoDef([{ type: "time_limit", seconds: 60 }]);
+    const state = evaluateTick(def, initRunState(def), { x: 1, y: 1.5, theta: 0 }, 0.1, { x: 2.85, y: 1.5, theta: 0 });
+    expect(state.finishReason).toBe("opponent_out");
+    expect(state.totalScore).toBe(0);
+  });
+
+  it("a player touching the wall in a single-robot competition is NOT a ring-out", () => {
+    const def = makeDef([{ type: "time_limit", seconds: 60 }]);
+    const state = evaluateTick(def, initRunState(def), { x: 0.1, y: 1, theta: 0 }, 0.1, { x: 0.1, y: 1, theta: 0 });
+    expect(state.finished).toBe(false);
+  });
+
+  it("tracks the live edge-to-edge gap to the opponent, from the start poses onward", () => {
+    const def = makeSumoDef([{ type: "push_opponent_out", points: 200 }]);
+    const initial = initRunState(def);
+    expect(initial.opponentGap).toBeCloseTo(1 - 0.3, 9); // (1,1.5) to (2,1.5), minus two 0.15 radii
+    const closer = evaluateTick(def, initial, { x: 1, y: 1.5, theta: 0 }, 0.1, { x: 1.5, y: 1.5, theta: 0 });
+    expect(closer.opponentGap).toBeCloseTo(0.2, 9);
+    const touching = evaluateTick(def, closer, { x: 1, y: 1.5, theta: 0 }, 0.1, { x: 1.29, y: 1.5, theta: 0 });
+    expect(touching.opponentGap).toBe(0); // clamped, never negative
+  });
+
+  it("has no opponent gap at all on a single-robot competition", () => {
+    const def = makeDef([{ type: "time_limit", seconds: 60 }]);
+    expect(initRunState(def).opponentGap).toBeNull();
+    expect(evaluateTick(def, initRunState(def), { x: 1, y: 1, theta: 0 }, 0.1, { x: 2, y: 2, theta: 0 }).opponentGap).toBeNull();
+  });
+
+  it("leaves every existing single-robot competition's scoring completely unaffected", () => {
+    const def = makeDef([{ type: "reach_zone", x: 5, y: 5, radius: 0.3, points: 100 }]);
+    const withOpponentArgUnused = evaluateTick(def, initRunState(def), { x: 5, y: 5, theta: 0 }, 0.1, { x: 999, y: 999, theta: 0 });
+    expect(withOpponentArgUnused.totalScore).toBe(100);
+    expect(withOpponentArgUnused.outcomes[0].achieved).toBe(true);
   });
 });
 

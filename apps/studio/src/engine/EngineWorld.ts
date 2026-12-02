@@ -56,6 +56,29 @@ export class EngineWorld {
   }
 
   /**
+   * Overwrite this World's pose directly, bypassing drive/step. Competition-
+   * layer use only (e.g. Sumo's mutual push-out, resolved here in TS) — not
+   * part of the student-facing robot API.
+   */
+  setPose(x: number, y: number, theta: number): void {
+    this.module._world_set_pose(this.handle, x, y, theta);
+  }
+
+  /**
+   * Set/clear the one dynamic obstacle this World's own sensors (ray/
+   * distance/lidar) should see, without it being a real static obstacle —
+   * e.g. a Sumo opponent's live position, refreshed every tick by whoever
+   * owns both Worlds.
+   */
+  setDynamicObstacle(x: number, y: number, width: number, height: number, color: [number, number, number]): void {
+    this.module._world_set_dynamic_obstacle(this.handle, x, y, width, height, color[0], color[1], color[2]);
+  }
+
+  clearDynamicObstacle(): void {
+    this.module._world_clear_dynamic_obstacle(this.handle);
+  }
+
+  /**
    * Render a camera frame (contract v2). Returns RGB bytes, row-major from the
    * top. The buffer is copied out of the WASM heap because the engine reuses
    * it for the next frame.

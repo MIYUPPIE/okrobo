@@ -10,6 +10,7 @@
 
 import type { ObstacleDef } from "../lib/validateWorld";
 import type { CompetitionDef, Objective } from "./competitionDef";
+import { isOutOfBounds, type Pose } from "./sumo";
 
 export interface ObjectiveOutcome {
   index: number;
@@ -27,7 +28,15 @@ export interface ObjectiveOutcome {
   locked: boolean;
 }
 
-export type FinishReason = "time_up" | "stopped" | "program_ended";
+/** "opponent_out"/"player_out" are new in v2 (Robot Battle/Sumo): a ring-out
+ * ends the match on the spot, the same way the time limit does. Only ever
+ * produced when the competition has an `opponent`. */
+export type FinishReason = "time_up" | "stopped" | "program_ended" | "opponent_out" | "player_out";
+
+/** The finish reasons evaluateTick itself produces (the match ended on its
+ * own), as opposed to finishRun's (the student stopped it, or the program
+ * returned). App.tsx halts the robot when one of these appears. */
+export const SELF_FINISH_REASONS: readonly FinishReason[] = ["time_up", "opponent_out", "player_out"];
 
 export interface CompetitionRunState {
   elapsedSeconds: number;
@@ -43,6 +52,15 @@ export interface CompetitionRunState {
    * instead); exposed on the type only because evaluateTick returns a full
    * new state each tick and this needs to survive between calls. */
   collidingObstacles: boolean[];
+  /** New in v2 (Robot Battle/Sumo): edge-to-edge gap between the player and
+   * the opponent, in meters (0 when touching). null for a competition with
+   * no opponent. Shown live on the scoreboard. */
+  opponentGap: number | null;
+}
+
+/** Edge-to-edge gap between two equal-radius robots, clamped at 0. */
+export function edgeGap(a: { x: number; y: number }, b: { x: number; y: number }, robotRadius: number): number {
+  return Math.max(0, Math.hypot(a.x - b.x, a.y - b.y) - 2 * robotRadius);
 }
 
 /** Closest-point circle-vs-axis-aligned-box test: is a circle of radius `r`
@@ -69,6 +87,7 @@ export function initRunState(def: CompetitionDef): CompetitionRunState {
     finished: false,
     finishReason: null,
     collidingObstacles: def.arena.obstacles.map(() => false),
+    opponentGap: def.opponent ? edgeGap(def.arena.start, def.opponent.start, def.arena.robot_radius) : null,
   };
 }
 
@@ -81,6 +100,10 @@ export function evaluateTick(
   state: CompetitionRunState,
   pose: { x: number; y: number; theta: number },
   dt: number,
+  /** New in v2 (Robot Battle/Sumo). The opponent's own current pose, only
+   * meaningful (and only needed) when def.opponent is present -- every
+   * existing single-robot competition simply never passes this. */
+  opponentPose?: Pose,
 ): CompetitionRunState {
   if (state.finished) return state;
 
@@ -130,20 +153,40 @@ export function evaluateTick(
         timeUp = true;
         outcome.achieved = true;
       }
+    } else if (objective.type === "push_opponent_out") {
+      if (!outcome.achieved && opponentPose && isOutOfBounds(opponentPose, def.arena)) {
+        outcome.achieved = true;
+        outcome.points = objective.points;
+      }
     }
   }
 
   const totalScore = outcomes.reduce((sum, outcome) => sum + outcome.points, 0);
-  const finished = timeUp && !state.timeUp ? true : state.finished;
+
+  // Robot Battle/Sumo ring-outs. Checked whenever the competition has an
+  // opponent, whether or not it also carries a push_opponent_out objective
+  // (a ring-out ends a Sumo match either way; the objective only decides
+  // whether it scores). Both out on the same tick goes to the player: the
+  // opponent only reaches the edge if something pushed it there. A ring-out
+  // on the same tick as the time limit also wins over "time_up" -- it is
+  // the more specific, more informative reason.
+  let ringOut: FinishReason | null = null;
+  if (def.opponent && opponentPose) {
+    if (isOutOfBounds(opponentPose, def.arena)) ringOut = "opponent_out";
+    else if (isOutOfBounds(pose, def.arena)) ringOut = "player_out";
+  }
+
+  const finishReason: FinishReason | null = ringOut ?? (timeUp && !state.timeUp ? "time_up" : null);
 
   return {
     elapsedSeconds,
     totalScore,
     outcomes,
     timeUp,
-    finished,
-    finishReason: finished && !state.finished ? "time_up" : state.finishReason,
+    finished: finishReason !== null,
+    finishReason,
     collidingObstacles,
+    opponentGap: def.opponent && opponentPose ? edgeGap(pose, opponentPose, def.arena.robot_radius) : state.opponentGap,
   };
 }
 
@@ -151,7 +194,7 @@ export function evaluateTick(
  * or the student's program returning on its own) -- a no-op if already
  * finished, so Stop after time-up doesn't overwrite "time_up" with
  * "stopped". */
-export function finishRun(state: CompetitionRunState, reason: Exclude<FinishReason, "time_up">): CompetitionRunState {
+export function finishRun(state: CompetitionRunState, reason: "stopped" | "program_ended"): CompetitionRunState {
   if (state.finished) return state;
   return { ...state, finished: true, finishReason: reason };
 }

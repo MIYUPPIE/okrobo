@@ -112,6 +112,19 @@ void World::add_obstacle(const Obstacle& obstacle) {
     config_.obstacles[config_.obstacle_count++] = obstacle;
 }
 
+void World::set_pose(const Pose& pose) {
+    pose_ = pose;
+}
+
+void World::set_dynamic_obstacle(const Obstacle& obstacle) {
+    dynamic_obstacle_ = obstacle;
+    has_dynamic_obstacle_ = true;
+}
+
+void World::clear_dynamic_obstacle() {
+    has_dynamic_obstacle_ = false;
+}
+
 double World::sensor_distance() const {
     return ray(0.0);
 }
@@ -136,14 +149,16 @@ RayHit World::ray_hit(double offset) const {
     // Walls are grey; obstacles override with their own colour when nearer.
     hit.r = hit.g = hit.b = 90;
 
-    for (int i = 0; i < config_.obstacle_count; ++i) {
-        const Obstacle& box = config_.obstacles[i];
+    // Ray/AABB slab intersection against one box; updates t/hit in place if
+    // this box is the nearest hit so far. Shared by the static obstacles
+    // below and the optional dynamic obstacle (e.g. a Sumo opponent), which
+    // needs the identical test but isn't a real Obstacle in config_.
+    auto check_box = [&](const Obstacle& box) {
         const double min_x = box.x - box.width / 2.0;
         const double max_x = box.x + box.width / 2.0;
         const double min_y = box.y - box.height / 2.0;
         const double max_y = box.y + box.height / 2.0;
 
-        // Ray/AABB slab intersection.
         double near = 0.0;
         double far = t;
         bool miss = false;
@@ -172,6 +187,13 @@ RayHit World::ray_hit(double offset) const {
             hit.g = box.g;
             hit.b = box.b;
         }
+    };
+
+    for (int i = 0; i < config_.obstacle_count; ++i) {
+        check_box(config_.obstacles[i]);
+    }
+    if (has_dynamic_obstacle_) {
+        check_box(dynamic_obstacle_);
     }
 
     hit.distance = std::max(0.0, t - config_.robot_radius);

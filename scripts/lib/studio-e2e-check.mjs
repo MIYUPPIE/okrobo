@@ -1754,11 +1754,11 @@ try {
   check("Compete mode: switching in opens the competition picker", competeDialogShown);
   const competeBundledListed = await waitForCondition(
     "[...document.querySelectorAll('.template-row .project-name')].map(n => n.textContent).join(',') === " +
-      "'Maze Challenge,Object Delivery Race,Obstacle Slalom,Precision Docking,Sprint to the Zone' && " +
+      "'Maze Challenge,Object Delivery Race,Obstacle Slalom,Precision Docking,Sprint to the Zone,Sumo Showdown' && " +
       "[...document.querySelectorAll('.dialog-empty')].some(p => p.textContent?.includes('No installed packs carry a competition'))",
     5000,
   );
-  check("Compete mode: the picker lists the five real bundled competitions", competeBundledListed);
+  check("Compete mode: the picker lists the six real bundled competitions", competeBundledListed);
 
   // evalClickText, not clickText: the list grew to 5 rows this session
   // (Competition Arena C4 added 2 more, both sorting before Sprint's own
@@ -1884,6 +1884,59 @@ try {
   check("Compete mode: the pickup zone (no prerequisite) is never locked", pickupNotLocked);
 
   await page.evalClick(".run-bar .run + button"); // Stop
+  await page.evalClickText(".dialog-actions button", "/Choose another competition/");
+  await page.evalClickText(".dialog-actions button", "/^Cancel$/");
+
+  // -- Robot Battle/Sumo (contracts/competition/v2): the first competition
+  // with a second, independently-simulated robot ------------------------
+  // The match balance itself (idle loses, blind straight-ahead loses, an
+  // aiming program wins, the lesson's own camera program wins) is proven
+  // against the real WASM engine by sumoMatch.test.ts, across 8 opponent
+  // starts. This proves the browser wiring only App.tsx has, independent of
+  // whatever program is on the Blocks workspace at this point (the default
+  // wall avoider, which also steers away from the opponent, so no ring-out
+  // is guaranteed): the scoreboard's "Gap to opponent" only changes if
+  // App.tsx built the opponent's EngineWorld, ran stepSumo every tick, and
+  // passed its pose to evaluateTick; and the match then ends on its own
+  // (ring-out or time limit, via SELF_FINISH_REASONS) with no Stop press.
+  await page.evalClickText(".mode-toggle button", "/^Compete$/");
+  await waitForCondition("[...document.querySelectorAll('.dialog h3')].some(h => h.textContent === 'Choose a competition')", 5000);
+  await page.evalClickText(".template-row .project-name", "/^Sumo Showdown$/");
+  const sumoHudShown = await waitForCondition(
+    "document.querySelector('.compete-hud h4')?.textContent === 'Sumo Showdown' && " +
+      "!!document.querySelector('.viewport-3d canvas')",
+    5000,
+  );
+  check("Compete mode: Sumo Showdown loads with its own scoreboard", sumoHudShown);
+
+  const pushObjectiveShown = await page.evaluate(
+    "[...document.querySelectorAll('.compete-objective')].some(li => li.textContent?.includes('Push the opponent out'))",
+  );
+  check("Compete mode: Sumo Showdown's scoreboard lists the push-opponent-out objective", pushObjectiveShown);
+
+  const gapText = () => page.evaluate("document.querySelector('.compete-hud-gap')?.textContent ?? ''");
+  const gapBeforeRun = await gapText();
+  check("Compete mode: Sumo's scoreboard shows the starting gap to the opponent", gapBeforeRun === "0.82 m", gapBeforeRun);
+
+  await page.evalClickText(".code-tab", "/^Blocks$/");
+  await page.evalClick(".run-bar .run");
+  const opponentClosedIn = await waitForCondition(
+    "parseFloat(document.querySelector('.compete-hud-gap')?.textContent ?? '9') < 0.5",
+    15000,
+  );
+  check("Compete mode: Sumo's opponent is live, closing the gap once Run is pressed", opponentClosedIn, await gapText());
+
+  // 60 s sim limit; headless runs at about real time, so allow headroom.
+  const sumoEndedOnItsOwn = await waitForCondition(
+    "/You pushed the opponent out!|You were pushed out|Time ran out/.test(document.querySelector('.compete-report h3')?.textContent ?? '')",
+    90000,
+  );
+  check(
+    "Compete mode: a Sumo match ends on its own (ring-out or time limit) with its own report",
+    sumoEndedOnItsOwn,
+    await page.evaluate("(document.querySelector('.compete-report h3')?.textContent ?? '') + ' | ' + (document.querySelector('.status')?.textContent ?? '')"),
+  );
+
   await page.evalClickText(".dialog-actions button", "/Choose another competition/");
   await page.evalClickText(".dialog-actions button", "/^Cancel$/");
 

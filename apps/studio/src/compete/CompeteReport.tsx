@@ -13,6 +13,8 @@ function objectiveLabel(objective: Objective): string {
       return "Avoid obstacles";
     case "time_limit":
       return "Time limit";
+    case "push_opponent_out":
+      return "Push the opponent out";
   }
 }
 
@@ -24,6 +26,10 @@ function reasonLabel(reason: FinishReason | null): string {
       return "Stopped";
     case "program_ended":
       return "Program finished";
+    case "opponent_out":
+      return "You pushed the opponent out!";
+    case "player_out":
+      return "You were pushed out";
     default:
       return "Finished";
   }

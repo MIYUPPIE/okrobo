@@ -1,4 +1,4 @@
-// Runtime validation/serialization for contracts/competition/v1 -- see
+// Runtime validation/serialization for contracts/competition/v2 -- see
 // contract.md there for the model and the "why TypeScript-only" reasoning
 // (no Python/C++ mirror: a competition's own arena/objectives are never seen
 // by a student's program or the engine, only by this studio-side scoring
@@ -7,10 +7,13 @@
 // drifting copy of the same rules.
 //
 // v0 -> v1 (Competition Arena C4): reach_zone gained optional `sequence`/
-// `label` fields for ordered checkpoints -- v0 is now frozen, a historical
-// reference nothing points at anymore (contracts/robot-def's own v0->v1->v2
-// precedent). Every v0-shaped competition (no `sequence`/`label` on any
-// objective) still parses and behaves identically.
+// `label` fields for ordered checkpoints. v1 -> v2 (Robot Battle/Sumo):
+// an optional `opponent` (a second, independently-simulated robot) and a
+// `push_opponent_out` objective -- Competition Arena's first multi-robot
+// mode. v0/v1 are now frozen, a historical reference nothing points at
+// anymore (contracts/robot-def's own v0->v1->v2 precedent). Every earlier-
+// shaped competition (no `opponent`, no `push_opponent_out`) still parses
+// and behaves identically.
 
 import { validateWorld, type WorldDef } from "../lib/validateWorld";
 
@@ -31,7 +34,23 @@ export type Objective =
       label?: string;
     }
   | { type: "avoid_obstacle_collision"; penaltyPerHit: number }
-  | { type: "time_limit"; seconds: number };
+  | { type: "time_limit"; seconds: number }
+  | {
+      /** New in v2. Requires `opponent` to be present on the competition.
+       * Awarded once the opponent's own pose leaves the arena's rectangular
+       * bounds -- the Sumo win condition. See sumo.ts. */
+      type: "push_opponent_out";
+      points: number;
+    };
+
+/** New in v2. A second, independently-simulated robot sharing the arena --
+ * present only for a Robot Battle/Sumo-style competition. A fixed, built-in
+ * AI (not student-programmable, not Robot Builder-authored) -- see sumo.ts
+ * and docs/decisions/robot-battle-sumo.md. */
+export interface Opponent {
+  start: { x: number; y: number; theta: number };
+  behavior: "wander_toward_player";
+}
 
 export interface CompetitionDef {
   id: string;
@@ -39,6 +58,7 @@ export interface CompetitionDef {
   description?: string;
   robot: "car";
   arena: WorldDef;
+  opponent?: Opponent;
   objectives: Objective[];
 }
 
@@ -99,9 +119,26 @@ function parseObjective(value: unknown, index: number): Objective {
       if (!isFiniteNumber(o.seconds)) throw new Error(`competition: objective ${index} (time_limit) needs numeric seconds`);
       return { type: "time_limit", seconds: o.seconds };
     }
+    case "push_opponent_out": {
+      if (!isFiniteNumber(o.points)) throw new Error(`competition: objective ${index} (push_opponent_out) needs numeric points`);
+      return { type: "push_opponent_out", points: o.points };
+    }
     default:
       throw new Error(`competition: objective ${index} has unknown type ${String(o.type)}`);
   }
+}
+
+function parseOpponent(value: unknown): Opponent {
+  if (typeof value !== "object" || value === null) throw new Error("competition: opponent is not an object");
+  const o = value as Record<string, unknown>;
+  const start = o.start as Record<string, unknown> | undefined;
+  if (typeof start !== "object" || start === null || !isFiniteNumber(start.x) || !isFiniteNumber(start.y) || !isFiniteNumber(start.theta)) {
+    throw new Error("competition: opponent needs a start pose with numeric x, y, theta");
+  }
+  if (o.behavior !== "wander_toward_player") {
+    throw new Error(`competition: opponent has unknown behavior ${String(o.behavior)}`);
+  }
+  return { start: { x: start.x, y: start.y, theta: start.theta }, behavior: "wander_toward_player" };
 }
 
 export function parseCompetitionDef(data: unknown): CompetitionDef {
@@ -126,6 +163,7 @@ export function parseCompetitionDef(data: unknown): CompetitionDef {
     description: typeof d.description === "string" ? d.description : undefined,
     robot: "car",
     arena,
+    opponent: d.opponent !== undefined ? parseOpponent(d.opponent) : undefined,
     objectives: d.objectives.map(parseObjective),
   };
 }
@@ -157,6 +195,13 @@ export function validateCompetitionDef(def: CompetitionDef): Issue[] {
       if (objective.seconds <= 0) {
         issues.push({ rule: "objective-time-limit-invalid-seconds", severity: "error", objective_index: index, message: `Objective ${index} (time_limit): seconds must be > 0` });
       }
+    } else if (objective.type === "push_opponent_out") {
+      if (objective.points <= 0) {
+        issues.push({ rule: "objective-push-opponent-out-invalid-points", severity: "error", objective_index: index, message: `Objective ${index} (push_opponent_out): points must be > 0` });
+      }
+      if (!def.opponent) {
+        issues.push({ rule: "objective-push-opponent-out-without-opponent", severity: "error", objective_index: index, message: `Objective ${index} (push_opponent_out): competition has no opponent` });
+      }
     }
   });
 
@@ -179,6 +224,8 @@ function objectiveToJson(o: Objective): unknown {
       return { type: "avoid_obstacle_collision", penalty_per_hit: o.penaltyPerHit };
     case "time_limit":
       return { type: "time_limit", seconds: o.seconds };
+    case "push_opponent_out":
+      return { type: "push_opponent_out", points: o.points };
   }
 }
 
@@ -193,5 +240,6 @@ export function competitionDefToJson(def: CompetitionDef): unknown {
     objectives: def.objectives.map(objectiveToJson),
   };
   if (def.description !== undefined) out.description = def.description;
+  if (def.opponent !== undefined) out.opponent = def.opponent;
   return out;
 }

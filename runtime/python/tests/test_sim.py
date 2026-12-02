@@ -110,6 +110,50 @@ def test_obstacle_corner_approach():
     assert math.isclose(dx, dy, abs_tol=1e-6)  # symmetric approach -> symmetric push-out
 
 
+def test_set_pose_overwrites_immediately_without_disturbing_tick_or_collided():
+    world = World()
+    world.drive(0.2, 0.2)
+    run(world, 1.0)
+    before = world.state()
+    assert before.tick == 100
+    world.set_pose(Pose(1.7, 0.4, math.pi / 2.0))
+    after = world.state()
+    assert math.isclose(after.pose.x, 1.7)
+    assert math.isclose(after.pose.y, 0.4)
+    assert math.isclose(after.pose.theta, math.pi / 2.0)
+    assert after.tick == before.tick
+    assert after.collided == before.collided
+    world.step(0.01)
+    assert world.state().tick == 101
+
+
+def test_dynamic_obstacle_is_seen_by_ray_and_distance_like_a_real_obstacle():
+    world = World()  # start (1,1,0), facing +x, in a 2x2 arena
+    assert math.isclose(world.state().distance, 0.9, abs_tol=TOL)
+
+    world.set_dynamic_obstacle(Obstacle(x=1.5, y=1.0, width=0.2, height=0.2, color=(10, 20, 30)))
+    s = world.state()
+    assert math.isclose(s.distance, 0.3, abs_tol=TOL)  # 1.5 - 0.1 - 1.0 - 0.1
+    hit = world.ray_hit(0.0)
+    assert hit.color == (10, 20, 30)
+
+    world.clear_dynamic_obstacle()
+    assert math.isclose(world.state().distance, 0.9, abs_tol=TOL)
+
+
+def test_dynamic_obstacle_is_not_resolved_by_steps_own_push_out():
+    # Sensing-only: step()'s own collision loop must stay wall/static-
+    # obstacle-only, since mutual push-out between two independently-
+    # simulated dynamic bodies is resolved one layer up.
+    world = World()
+    world.set_dynamic_obstacle(Obstacle(x=1.05, y=1.0, width=0.2, height=0.2))  # overlaps the robot
+    world.drive(0.0, 0.0)
+    run(world, 1.0)
+    s = world.state()
+    assert math.isclose(s.pose.x, 1.0)
+    assert not s.collided
+
+
 def test_world_config_from_dict():
     import json
     from pathlib import Path

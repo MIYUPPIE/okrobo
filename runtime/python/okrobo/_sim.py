@@ -108,6 +108,7 @@ class World:
         self._right = 0.0
         self._tick = 0
         self._collided = False
+        self._dynamic_obstacle: Obstacle | None = None
 
     def drive(self, left: float, right: float) -> None:
         self._left = left
@@ -181,6 +182,25 @@ class World:
 
         self._tick += 1
 
+    def set_pose(self, pose: Pose) -> None:
+        """Overwrite the robot's pose directly, bypassing drive/step. For a
+        competition-layer caller (e.g. Sumo's mutual push-out, resolved in
+        TypeScript) to write back a corrected position -- not part of the
+        student-facing robot API. Leaves tick/collided untouched."""
+        self._pose = Pose(pose.x, pose.y, pose.theta)
+
+    def set_dynamic_obstacle(self, obstacle: Obstacle) -> None:
+        """A second body's footprint (e.g. a Sumo opponent) that this
+        World's own sensors should see, without it being a real static
+        Obstacle -- it moves every tick, set fresh by the caller. Not
+        checked by step()'s own push-out loop above: mutual push-out
+        between two independently-simulated dynamic bodies is resolved one
+        layer up, by whoever owns both Worlds."""
+        self._dynamic_obstacle = obstacle
+
+    def clear_dynamic_obstacle(self) -> None:
+        self._dynamic_obstacle = None
+
     def _sensor_distance(self) -> float:
         return self.ray(0.0)
 
@@ -203,7 +223,13 @@ class World:
             t = min(t, -self._pose.y / dy)
 
         color = (90, 90, 90)  # walls are grey
-        for box in self.config.obstacles:
+
+        # Ray/AABB slab intersection against one box. Returns the updated
+        # (t, color) if this box is the nearest hit so far, else the inputs
+        # unchanged. Shared by the static obstacles below and the optional
+        # dynamic obstacle (e.g. a Sumo opponent), which needs the identical
+        # test but isn't a real Obstacle in self.config.obstacles.
+        def check_box(box: Obstacle, t: float, color: tuple) -> tuple[float, tuple]:
             near, far, miss = 0.0, t, False
             for origin, direction, lo, hi in (
                 (self._pose.x, dx, box.x - box.width / 2, box.x + box.width / 2),
@@ -221,8 +247,13 @@ class World:
                     miss = True
                     break
             if not miss and near < t:
-                t = near
-                color = box.color
+                return near, box.color
+            return t, color
+
+        for box in self.config.obstacles:
+            t, color = check_box(box, t, color)
+        if self._dynamic_obstacle is not None:
+            t, color = check_box(self._dynamic_obstacle, t, color)
 
         return RayHit(distance=max(0.0, t - self.config.robot_radius), color=color)
 

@@ -1,4 +1,4 @@
-// Gate tests for contracts/competition/v1's own (and only) TypeScript
+// Gate tests for contracts/competition/v2's own (and current) TypeScript
 // mirror. Mirrors apps/studio/src/contracts/robotDef.test.ts's own harness
 // shape exactly: glob examples/ (parse, validate clean, round-trip),
 // glob invalid/ (each fixture triggers exactly its own rule, with a pinned
@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseCompetitionDef, competitionDefToJson, validateCompetitionDef, type Issue } from "./competitionDef";
 
-const CONTRACT_DIR = join(process.cwd(), "..", "..", "contracts", "competition", "v1");
+const CONTRACT_DIR = join(process.cwd(), "..", "..", "contracts", "competition", "v2");
 const EXAMPLES_DIR = join(CONTRACT_DIR, "examples");
 const INVALID_DIR = join(CONTRACT_DIR, "invalid");
 
@@ -59,6 +59,8 @@ describe("competition-def v1 invalid fixtures", () => {
     "objective-reach-zone-invalid-radius": "Objective 0 (reach_zone): radius must be > 0",
     "objective-reach-zone-invalid-sequence": "Objective 0 (reach_zone): sequence must be a non-negative integer",
     "objective-time-limit-invalid-seconds": "Objective 0 (time_limit): seconds must be > 0",
+    "objective-push-opponent-out-without-opponent": "Objective 0 (push_opponent_out): competition has no opponent",
+    "objective-push-opponent-out-invalid-points": "Objective 0 (push_opponent_out): points must be > 0",
   };
 
   it("expected-message map covers every fixture", () => {
@@ -179,5 +181,78 @@ describe("competition-def v1 sequence/label (reach_zone)", () => {
 
     const valid = parseCompetitionDef({ ...base, objectives: [{ type: "reach_zone", x: 1, y: 1, radius: 0.2, points: 10, sequence: 0 }] });
     expect(validateCompetitionDef(valid)).toEqual([]);
+  });
+});
+
+// Robot Battle/Sumo: v2's own new fields.
+describe("competition-def v2 opponent / push_opponent_out", () => {
+  const base = {
+    id: "test",
+    name: "Test",
+    robot: "car",
+    arena: {
+      name: "Ring",
+      arena_width: 3,
+      arena_height: 3,
+      robot_radius: 0.15,
+      wheel_base: 0.15,
+      start: { x: 1, y: 1.5, theta: 0 },
+      obstacles: [],
+    },
+  };
+
+  it("parses an opponent and push_opponent_out, and round-trips them", () => {
+    const competition = parseCompetitionDef({
+      ...base,
+      opponent: { start: { x: 2, y: 1.5, theta: Math.PI }, behavior: "wander_toward_player" },
+      objectives: [{ type: "push_opponent_out", points: 200 }],
+    });
+    expect(competition.opponent).toEqual({ start: { x: 2, y: 1.5, theta: Math.PI }, behavior: "wander_toward_player" });
+    expect(validateCompetitionDef(competition)).toEqual([]);
+
+    const reparsed = parseCompetitionDef(competitionDefToJson(competition));
+    expect(reparsed).toEqual(competition);
+  });
+
+  it("omitting opponent parses exactly as v1 always did (undefined)", () => {
+    const competition = parseCompetitionDef({
+      ...base,
+      objectives: [{ type: "reach_zone", x: 1, y: 1, radius: 0.2, points: 10 }],
+    });
+    expect(competition.opponent).toBeUndefined();
+  });
+
+  it("throws on an opponent with an unknown behavior (structural, not validate-time)", () => {
+    expect(() =>
+      parseCompetitionDef({
+        ...base,
+        opponent: { start: { x: 2, y: 1.5, theta: 0 }, behavior: "aggressive" },
+        objectives: [{ type: "push_opponent_out", points: 200 }],
+      }),
+    ).toThrow(/unknown behavior/);
+  });
+
+  it("throws on an opponent with a malformed start pose", () => {
+    expect(() =>
+      parseCompetitionDef({
+        ...base,
+        opponent: { start: { x: 2 }, behavior: "wander_toward_player" },
+        objectives: [{ type: "push_opponent_out", points: 200 }],
+      }),
+    ).toThrow(/start pose/);
+  });
+
+  it("validate-time: push_opponent_out without an opponent is rejected", () => {
+    const competition = parseCompetitionDef({ ...base, objectives: [{ type: "push_opponent_out", points: 200 }] });
+    expect(validateCompetitionDef(competition).map((i) => i.rule)).toEqual(["objective-push-opponent-out-without-opponent"]);
+  });
+
+  it("validate-time: non-positive points is rejected even with an opponent present", () => {
+    const competition = parseCompetitionDef({
+      ...base,
+      opponent: { start: { x: 2, y: 1.5, theta: 0 }, behavior: "wander_toward_player" },
+      objectives: [{ type: "push_opponent_out", points: 0 }],
+    });
+    expect(validateCompetitionDef(competition).map((i) => i.rule)).toEqual(["objective-push-opponent-out-invalid-points"]);
   });
 });

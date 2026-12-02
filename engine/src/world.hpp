@@ -63,6 +63,13 @@ public:
     void reset();
     void step(double dt);
 
+    /** Overwrite the robot's pose directly, bypassing drive/step. For a
+        competition-layer caller (e.g. Sumo's mutual push-out, resolved in
+        TypeScript) to write back a corrected position -- not part of the
+        student-facing robot API, and not used by anything in engine/ itself.
+        Leaves tick/collided untouched. */
+    void set_pose(const Pose& pose);
+
     State state() const;
 
     /** Distance from the robot's front edge to the nearest wall or obstacle
@@ -74,6 +81,17 @@ public:
 
     void add_obstacle(const Obstacle& obstacle);
     int obstacle_count() const { return config_.obstacle_count; }
+
+    /** A second body's footprint (e.g. an opponent robot in a Sumo
+        competition) that this World's own sensors (ray/ray_hit/distance)
+        should see, without it being a real static Obstacle -- it moves every
+        tick, set fresh by the caller, and is deliberately NOT checked by
+        step()'s own push-out loop above: that loop is wall/static-obstacle
+        collision for THIS robot; contact between two independently-simulated
+        dynamic bodies is resolved one layer up, by whoever owns both Worlds,
+        so it isn't double-resolved here too. Cleared = no dynamic obstacle. */
+    void set_dynamic_obstacle(const Obstacle& obstacle);
+    void clear_dynamic_obstacle();
 
     /** Read-only access to the arena/robot geometry this World was built
         with (mirrors Python's public `World.config`), for callers that need
@@ -90,6 +108,8 @@ private:
     double right_ = 0.0;
     std::uint64_t tick_ = 0;
     bool collided_ = false;
+    Obstacle dynamic_obstacle_{};
+    bool has_dynamic_obstacle_ = false;
 };
 
 }  // namespace okrobo

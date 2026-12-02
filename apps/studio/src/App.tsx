@@ -34,7 +34,8 @@ import { CompeteHud } from "./compete/CompeteHud";
 import { CompeteReport, type BestScoreInfo } from "./compete/CompeteReport";
 import type { CompetitionDef } from "./compete/competitionDef";
 import { getBestScore, recordRun } from "./compete/runHistory";
-import { evaluateTick, finishRun, initRunState, type CompetitionRunState } from "./compete/score";
+import { evaluateTick, finishRun, initRunState, SELF_FINISH_REASONS, type CompetitionRunState } from "./compete/score";
+import { stepSumo, SUMO_OPPONENT_COLOR } from "./compete/sumo";
 import {
   createProject,
   deleteProject,
@@ -94,6 +95,20 @@ export default function App() {
   const [robot, setRobot] = useState<RobotKind>("car");
   const [engineStatus, setEngineStatus] = useState<EngineStatus>("loading");
   const [engine, setEngine] = useState<EngineWorld | null>(null);
+  /** Robot Battle/Sumo (contracts/competition/v2): the opponent's own,
+   * independently-simulated EngineWorld -- only non-null while a competition
+   * with an `opponent` is active. See the dedicated lifecycle effect below,
+   * separate from the player's own `[world]`-keyed one so picking/leaving a
+   * competition never rebuilds the player's own engine unnecessarily. */
+  const [opponentEngine, setOpponentEngine] = useState<EngineWorld | null>(null);
+  /** Read by onEngineStep instead of `opponentEngine` itself: that callback
+   * is a dependency of Viewport3D's scene-construction effect, so closing
+   * over the state value would tear down and rebuild the whole Three.js
+   * scene the moment the opponent's engine finishes loading. */
+  const opponentEngineRef = useRef<EngineWorld | null>(null);
+  useEffect(() => {
+    opponentEngineRef.current = opponentEngine;
+  }, [opponentEngine]);
   const [arm, setArm] = useState<EngineArm | null>(null);
   const [drone, setDrone] = useState<EngineDrone | null>(null);
   const [runner, setRunner] = useState<ProgramRunner | null>(null);
@@ -172,6 +187,14 @@ export default function App() {
   const [robotDef, setRobotDef] = useState<RobotDef | null>(null);
   const [competition, setCompetition] = useState<CompetitionDef | null>(null);
   const [competeRun, setCompeteRun] = useState<CompetitionRunState | null>(null);
+  /** Mirrors `competeRun?.finished` for onEngineStep: once a Sumo match is
+   * over (ring-out, time up, Stop), the opponent must freeze where it is,
+   * even if the student presses Run again without Reset first -- otherwise
+   * it would keep chasing a robot whose score can no longer change. */
+  const competeFinishedRef = useRef(false);
+  useEffect(() => {
+    competeFinishedRef.current = competeRun?.finished ?? false;
+  }, [competeRun?.finished]);
   const [competeDialogOpen, setCompeteDialogOpen] = useState(false);
   // Competition run history: this run's own best-score comparison, shown
   // by CompeteReport. Cleared whenever a fresh run starts (pickCompetition/
@@ -257,6 +280,41 @@ export default function App() {
       setRunner(null);
     };
   }, [world]);
+
+  // Robot Battle/Sumo: the opponent's own EngineWorld, built fresh from
+  // competition.opponent.start plus the competition's own arena geometry
+  // (not the possibly-since-edited `world` state -- the World tab is
+  // reachable during Compete mode, and the opponent should stay true to
+  // what the competition actually defined). Deliberately its own effect,
+  // not folded into the `[world]`-keyed one above: that effect's whole
+  // purpose is the player's own always-resident engine, and coupling the
+  // opponent's lifecycle to it would rebuild the player's engine every time
+  // a competition is merely picked or cleared.
+  useEffect(() => {
+    if (!competition?.opponent) {
+      setOpponentEngine(null);
+      return;
+    }
+    let cancelled = false;
+    let created: EngineWorld | null = null;
+    const opponentWorld: WorldDef = { ...competition.arena, start: competition.opponent.start };
+    loadEngine()
+      .then((module) => {
+        if (cancelled) return;
+        created = new EngineWorld(module, opponentWorld);
+        setOpponentEngine(created);
+      })
+      .catch(() => {
+        /* No competition-specific "opponent missing" UI yet -- the player's
+         * own engine already surfaces a generic "engine not built" state for
+         * the same underlying failure, so a second one would be redundant. */
+      });
+    return () => {
+      cancelled = true;
+      created?.destroy();
+      setOpponentEngine(null);
+    };
+  }, [competition]);
 
   // Robot Builder B2: constructs a built robot's own engine/runner when
   // picked, mirroring BuilderPanel.tsx's Test-mode construction effect
@@ -444,20 +502,41 @@ export default function App() {
   const onEngineStep = useCallback(
     (state: { pose: { x: number; y: number; theta: number } }, dt: number) => {
       if (!competition || !competeActiveRef.current) return;
+
+      // Robot Battle/Sumo: step the opponent, resolve mutual push-out, and
+      // refresh the player's dynamic obstacle (see sumo.ts's stepSumo). A
+      // side effect on the two WASM worlds, so it lives here in the step
+      // callback (called once per simulated step by ProgramRunner.tick),
+      // never inside the setCompeteRun updater below. Frozen once the
+      // match is finished (competeFinishedRef).
+      let playerPose = state.pose;
+      let opponentPose: { x: number; y: number; theta: number } | undefined;
+      const opponentEngine = opponentEngineRef.current;
+      if (competition.opponent && opponentEngine && engine && !competeFinishedRef.current) {
+        ({ playerPose, opponentPose } = stepSumo(engine, opponentEngine, competition.arena, dt, SUMO_OPPONENT_COLOR));
+      }
+
       // Pure state transition only -- no side effect here. React (Strict
       // Mode especially) may invoke a setState updater more than once per
       // real event to check for impurities, so a call to haltEverything()
       // from inside this updater could double-fire. The auto-halt-on-
-      // time-up side effect lives in the useEffect below instead, which
-      // only re-runs when `competeRun.timeUp` actually changes.
-      setCompeteRun((previous) => (previous ? evaluateTick(competition, previous, state.pose, dt) : previous));
+      // finish side effect (time up, Sumo ring-out) lives in the useEffect
+      // below instead, which only re-runs when `competeRun.finishReason`
+      // actually changes.
+      setCompeteRun((previous) =>
+        previous ? evaluateTick(competition, previous, playerPose, dt, opponentPose) : previous,
+      );
     },
-    [competition],
+    [competition, engine],
   );
+  // Halts the robot when the match ends on its own: the time limit, or (new
+  // in competition v2) a Sumo ring-out. Keyed on the primitive finishReason
+  // so it fires exactly once per finish; Stop/program-ended finishes are
+  // already halted by whoever produced them.
   useEffect(() => {
-    if (competeRun?.timeUp) haltEverything();
+    if (competeRun?.finishReason && SELF_FINISH_REASONS.includes(competeRun.finishReason)) haltEverything();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [competeRun?.timeUp]);
+  }, [competeRun?.finishReason]);
   // Competition Arena C4: keeps zoneStatesRef in sync with the live run,
   // read by Viewport3D's own animate loop to color each ground ring --
   // derives the same locked/achieved score.ts already computed per tick
@@ -633,6 +712,10 @@ export default function App() {
     engine.apply({ type: "reset" });
     arm?.apply({ type: "reset" });
     drone?.apply({ type: "drone_reset" });
+    // Robot Battle/Sumo: Reset / "Run again" puts the opponent back on its
+    // own start mark too (its EngineWorld was built with the opponent's
+    // start pose, so a plain reset is exactly that).
+    opponentEngine?.apply({ type: "reset" });
     if (mode === "compete" && competition) {
       setCompeteRun(initRunState(competition));
       setLastRunBest(null);
@@ -752,6 +835,12 @@ export default function App() {
     autopilotRef.current = false;
     competeActiveRef.current = false;
     engine.apply({ type: "stop" });
+    // Robot Battle/Sumo: a stale dynamic obstacle (the opponent's last-known
+    // position) must not outlive the run it belonged to -- otherwise a
+    // student leaving a Sumo competition would find distance()/lidar()
+    // still reporting a phantom object nobody can see. Harmless no-op when
+    // none was ever set (every other Stop/mode-switch path also calls this).
+    engine.clearDynamicObstacle();
     arm?.apply({ type: "stop" });
     drone?.apply({ type: "drone_stop" });
     setRunStatus("idle");
@@ -1317,6 +1406,7 @@ export default function App() {
             onAutoStop={onAutoStop}
             onEngineStep={mode === "compete" ? onEngineStep : undefined}
             competition={mode === "compete" ? (competition ?? undefined) : undefined}
+            opponent={mode === "compete" ? (opponentEngine ?? undefined) : undefined}
             zoneStatesRef={zoneStatesRef}
           />
         ) : (

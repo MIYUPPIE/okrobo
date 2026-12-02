@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { RobotKind } from "./blocks/okroboBlocks";
 import type { CompetitionDef } from "./compete/competitionDef";
+import { SUMO_OPPONENT_COLOR } from "./compete/sumo";
 import {
   type ArmState,
   DEFAULT_ARM,
@@ -74,6 +75,12 @@ export interface Viewport3DProps {
    * second parallel computation. */
   competition?: CompetitionDef;
   zoneStatesRef?: RefObject<ZoneMarkerState[]>;
+  /** Robot Battle/Sumo: the opponent's own, independently-simulated
+   * EngineWorld (see App.tsx's dedicated lifecycle effect). Set only when
+   * `competition.opponent` is present. Rendered as a second car-shaped mesh,
+   * updated every frame from its own `state().pose` -- the same pattern the
+   * player's own carGroup already uses, just a second instance. */
+  opponent?: EngineWorld;
 }
 
 export function Viewport3D({
@@ -89,8 +96,21 @@ export function Viewport3D({
   onEngineStep,
   competition,
   zoneStatesRef,
+  opponent,
 }: Viewport3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // `opponent` becomes available asynchronously, strictly after this
+  // component has already mounted and its own scene-construction effect
+  // below has already run once (App.tsx resolves the opponent's own
+  // EngineWorld in a separate effect, decoupled from the player's always-
+  // ready one) -- so it can't be a dependency of that heavy effect without
+  // tearing down and rebuilding the entire scene the moment it shows up.
+  // Read via a ref inside the animate loop instead, the same "parent-owned
+  // mutable value, read fresh every frame" shape autopilotRef already uses.
+  const opponentEngineRef = useRef<EngineWorld | undefined>(opponent);
+  useEffect(() => {
+    opponentEngineRef.current = opponent;
+  }, [opponent]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -236,6 +256,34 @@ export function Viewport3D({
         scene.add(line);
         lidarGeometries.push(geometry);
       }
+    }
+
+    // ---- Robot Battle/Sumo: the opponent's own car-shaped mesh, a second
+    // instance of the exact same shape as the player's carGroup above, just
+    // coloured SUMO_OPPONENT_COLOR, the same colour its dynamic obstacle
+    // shows the player's camera. Built unconditionally for the car (not
+    // gated on `opponent` being present yet -- see opponentEngineRef above
+    // for why) and kept hidden until the per-frame update below finds a
+    // live opponent engine to show and position it from. ----
+    let opponentGroup: THREE.Group | null = null;
+    if (robot === "car") {
+      opponentGroup = new THREE.Group();
+      opponentGroup.visible = false;
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius, 0.06, 32),
+        // As a hex int, so three.js treats it as sRGB exactly like every
+        // other hex colour in this scene.
+        new THREE.MeshStandardMaterial({ color: (SUMO_OPPONENT_COLOR[0] << 16) | (SUMO_OPPONENT_COLOR[1] << 8) | SUMO_OPPONENT_COLOR[2] }),
+      );
+      body.position.y = 0.03;
+      opponentGroup.add(body);
+      const nose = new THREE.Mesh(
+        new THREE.BoxGeometry(0.05, 0.02, 0.03),
+        new THREE.MeshStandardMaterial({ color: 0x4a0d0d }),
+      );
+      nose.position.set(radius - 0.025, 0.07, 0);
+      opponentGroup.add(nose);
+      scene.add(opponentGroup);
     }
 
     // ---- arm scene pieces ----
@@ -416,6 +464,23 @@ export function Viewport3D({
           ]);
         }
         if (frame++ % 10 === 0) onState({ kind: "car", state });
+      }
+
+      // Robot Battle/Sumo: the opponent is stepped and scored entirely by
+      // App.tsx's own onEngineStep (called via runner.tick above, since it's
+      // wired through the same per-step callback the player's own scoring
+      // uses) -- this block only ever reads its already-updated state() to
+      // move the mesh, the same read-only relationship the player's own
+      // carGroup update above has to `engine`. Visibility follows whether an
+      // opponent engine currently exists at all (see opponentEngineRef).
+      if (robot === "car" && opponentGroup) {
+        const currentOpponent = opponentEngineRef.current;
+        opponentGroup.visible = !!currentOpponent;
+        if (currentOpponent) {
+          const opponentState = currentOpponent.state();
+          opponentGroup.position.set(opponentState.pose.x, 0, -opponentState.pose.y);
+          opponentGroup.rotation.y = opponentState.pose.theta;
+        }
       }
 
       if (robot === "arm" && yawGroup && shoulderGroup && elbowGroup && wristGroup) {

@@ -1,0 +1,23 @@
+{
+  "id": "sumo-showdown",
+  "name": "Sumo Showdown",
+  "description": "A 3x3 m square ring and a red opponent that hunts you down. Push it to the edge before it pushes you -- and don't drive off the edge yourself.",
+  "robot": "car",
+  "arena": {
+    "name": "Sumo Ring",
+    "description": "A 3x3 m square ring with no obstacles -- the opponent is the whole challenge.",
+    "arena_width": 3,
+    "arena_height": 3,
+    "robot_radius": 0.15,
+    "wheel_base": 0.15,
+    "start": { "x": 1.0, "y": 1.5, "theta": 0 }
+  },
+  "opponent": {
+    "start": { "x": 2.0, "y": 2.0, "theta": -2.6779450446 },
+    "behavior": "wander_toward_player"
+  },
+  "objectives": [
+    { "type": "push_opponent_out", "points": 200 },
+    { "type": "time_limit", "seconds": 60 }
+  ]
+}

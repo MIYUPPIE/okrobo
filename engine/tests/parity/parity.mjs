@@ -71,6 +71,10 @@ for (const phase of scenario.phases) {
   if (c.type === "drive") engine._world_drive(w, c.left, c.right);
   else if (c.type === "stop") engine._world_stop(w);
   else if (c.type === "reset") engine._world_reset(w);
+  else if (c.type === "set_dynamic_obstacle") {
+    const [r, g, b] = c.color ?? [200, 60, 60];
+    engine._world_set_dynamic_obstacle(w, c.x, c.y, c.width ?? 0.2, c.height ?? 0.2, r, g, b);
+  } else if (c.type === "clear_dynamic_obstacle") engine._world_clear_dynamic_obstacle(w);
   else throw new Error(`unknown command type: ${c.type}`);
   wasmStates.push(wasmState());
   for (let i = 0; i < phase.steps; i++) {

@@ -50,6 +50,26 @@ describe("CompeteReport", () => {
     expect(screen.getByText(/Time ran out/)).toBeInTheDocument();
   });
 
+  it("shows a Sumo win and a Sumo loss with their own ring-out wording", () => {
+    const sumo: CompetitionDef = {
+      id: "sumo",
+      name: "Sumo",
+      robot: "car",
+      arena: { ...arena, arena_width: 3, arena_height: 3, robot_radius: 0.15, obstacles: [] },
+      opponent: { start: { x: 2, y: 1.5, theta: Math.PI }, behavior: "wander_toward_player" },
+      objectives: [{ type: "push_opponent_out", points: 200 }],
+    };
+    const won = evaluateTick(sumo, initRunState(sumo), { x: 2.5, y: 1.5, theta: 0 }, 0.1, { x: 2.85, y: 1.5, theta: 0 });
+    const { unmount } = render(<CompeteReport competition={sumo} run={won} onRunAgain={() => {}} onChooseAnother={() => {}} />);
+    expect(screen.getByText(/You pushed the opponent out!/)).toBeInTheDocument();
+    expect(screen.getByText("Push the opponent out")).toBeInTheDocument();
+    unmount();
+
+    const lost = evaluateTick(sumo, initRunState(sumo), { x: 0.15, y: 1.5, theta: 0 }, 0.1, { x: 0.45, y: 1.5, theta: 0 });
+    render(<CompeteReport competition={sumo} run={lost} onRunAgain={() => {}} onChooseAnother={() => {}} />);
+    expect(screen.getByText(/You were pushed out/)).toBeInTheDocument();
+  });
+
   it("uses a reach_zone's own label instead of the generic wording when present", () => {
     const labeled: CompetitionDef = {
       ...competition,

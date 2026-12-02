@@ -3,6 +3,8 @@
 // the PythonBridge to drive the REAL WASM engine. Everything local.
 
 import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RobotDef } from "../contracts/robotDef";
 import { EngineBuiltRobot } from "../engine/EngineBuiltRobot";
@@ -17,10 +19,25 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 let sidecar: ChildProcess;
 let url = "";
 
+// The flashFirmware test below covers the sidecar's "arduino-cli not
+// available" branch. It used to rely on the machine simply not having
+// arduino-cli, and broke the gate the day a developer installed it. Strip
+// every PATH entry that holds an arduino-cli so the branch is deterministic
+// everywhere; python3 itself is resolved against the real PATH first.
+const pathWithoutArduinoCli = (process.env.PATH ?? "")
+  .split(delimiter)
+  .filter((dir) => dir && !existsSync(join(dir, "arduino-cli")))
+  .join(delimiter);
+const python3 = (process.env.PATH ?? "")
+  .split(delimiter)
+  .map((dir) => join(dir, "python3"))
+  .find((candidate) => existsSync(candidate)) ?? "python3";
+
 beforeAll(async () => {
-  sidecar = spawn("python3", ["-m", "okrobo.sidecar", "--port", "0"], {
+  sidecar = spawn(python3, ["-m", "okrobo.sidecar", "--port", "0"], {
     cwd: RUNTIME_DIR,
     stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, PATH: pathWithoutArduinoCli },
   });
   url = await new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("sidecar did not start")), 10000);
@@ -223,8 +240,9 @@ describe("python sidecar end to end (real sidecar, real engine)", () => {
   }, 40000);
 
   it("flashFirmware reports arduino-cli missing on a machine without it (v0 serial)", async () => {
-    // This dev/CI machine has no arduino-cli installed, so the real sidecar
-    // takes the "not available" branch of okrobo.flasher — proving the wire
+    // The sidecar runs with arduino-cli stripped from its PATH (see
+    // pathWithoutArduinoCli above), so the real sidecar always takes the
+    // "not available" branch of okrobo.flasher — proving the wire
     // format (flash_firmware -> "flash" events) round-trips through a real
     // sidecar process without needing arduino-cli itself. The compile/upload
     // sequencing is covered deterministically, with a monkeypatched

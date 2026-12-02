@@ -44,6 +44,20 @@ describe("core pack", () => {
   // Competition Arena C3: real content, not just "the file exists" --
   // parses and validates cleanly via the same functions Compete mode's own
   // picker uses.
+  // The reverse of the check above: bundledCompetitions.ts and
+  // lessonSource.ts glob the directories, so a file that's on disk but
+  // missing from pack.json still shows up in the app and nothing noticed
+  // (the manifest drifted for two competitions and a lesson before this).
+  it("lists every lesson and competition file it ships", () => {
+    for (const [dir, listed] of [
+      ["lessons", manifest.contents.lessons],
+      ["competitions", manifest.contents.competitions],
+    ] as const) {
+      const onDisk = readdirSync(join(CORE, dir)).map((f) => `${dir}/${f}`).sort();
+      expect([...listed].sort(), `pack.json contents.${dir}`).toEqual(onDisk);
+    }
+  });
+
   it("ships competitions that parse and validate cleanly", () => {
     for (const file of manifest.contents.competitions) {
       const competition = parseCompetitionDef(JSON.parse(read(file)));
@@ -143,7 +157,7 @@ describe("core pack", () => {
       /(frame|picture)\.(pixel|width|height|pixels)/,
       /target\.(bearing|coverage|area|color|x|y)/,
       /obj\.(label|confidence|x|y|width|height)/,
-      /^(from okrobo|import |robot = Robot\(\)|arm = Arm\(\)|drone = Drone\(\)|frame = |target = |results = |print\(|while |if |elif |else:|for |x, y, z =|x, y =|$)/,
+      /^(from okrobo|import |robot = Robot\(\)|arm = Arm\(\)|drone = Drone\(\)|frame = |target = |turn = |results = |print\(|while |if |elif |else:|for |x, y, z =|x, y =|$)/,
     ];
 
     const packsDir = join(process.cwd(), "..", "..", "packs");

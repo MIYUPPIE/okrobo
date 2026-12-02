@@ -1,0 +1,16 @@
+{
+  "id": "push-without-opponent",
+  "name": "Push without an opponent",
+  "robot": "car",
+  "arena": {
+    "name": "Arena",
+    "arena_width": 3,
+    "arena_height": 2,
+    "robot_radius": 0.1,
+    "wheel_base": 0.15,
+    "start": { "x": 0.5, "y": 1, "theta": 0 }
+  },
+  "objectives": [
+    { "type": "push_opponent_out", "points": 200 }
+  ]
+}
